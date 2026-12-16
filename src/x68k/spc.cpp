@@ -627,7 +627,26 @@ void Spc::store(uint8_t v) {
 
 // データアウトのバイトを入れ終えた: 次のバイトか、ステータスへ
 void Spc::stored() {
-    if (++pos_ >= len_) good();
+    if (++pos_ < len_) return;
+    if (isCdrom(target_) && (cdb_[0] == OP_MODE_SELECT6 || cdb_[0] == OP_MODE_SELECT10)) modeSelectDone();
+    good();
+}
+
+// MODE SELECT(6) / (10) のパラメータ (SCSI-2 の 8.2.9、8.2.10): ヘッダ、ブロックディスクリプタ、ページの並び。
+// CD-ROM 装置ではページ 0Eh (オーディオの制御) だけを反映し、ほかのページは受け取って捨てる。
+// PF (ページ形式) が 0 のときはページの並びとして読めないので、何もしない。
+// パラメータがバッファ (256 バイト) より長いときは、入った分だけ読む (ページ 0Eh は普通その中にある)
+void Spc::modeSelectDone() {
+    if (!(cdb_[1] & 0x10)) return; // PF = 0
+    const bool ten = cdb_[0] == OP_MODE_SELECT10;
+    const uint32_t received = len_ < sizeof buf_ ? len_ : (uint32_t)sizeof buf_;
+    uint32_t at = (ten ? 8 : 4) + (ten ? (received >= 8 ? be16(buf_ + 6) : 0) : (received >= 4 ? buf_[3] : 0));
+    while (at + 2 <= received) {
+        const uint32_t size = 2u + buf_[at + 1];
+        if (at + size > received) break; // 途中で切れたページは読まない
+        if ((buf_[at] & 0x3f) == 0x0e) cd_->setAudioPage(buf_ + at, size);
+        at += size;
+    }
 }
 
 // メッセージアウト (SCSI-2 の 6.1.9.2、6.6)。ATN が出ている間はメッセージを受け取り続け、戻ったらコマンドフェーズへ。
@@ -787,7 +806,7 @@ void Spc::inquiry() {
 // 0Dh (CD-ROM のパラメータ)、0Eh (オーディオの制御) を持つ (SCSI-2 の 14.3.3、表 268、271、273)。
 // ハードディスクは、ページ 03h (フォーマットのパラメータ。SCSI-2 の 9.3.3.3、表 163) と 04h (ドライブの形。9.3.3.7、表 171) を持つ。
 // イメージに形はないので、1 シリンダを 8 ヘッド × 32 セクタとして、シリンダ数をブロック数から決める (端数は切り捨て)。
-// PC = 1 (変えられるビット) は全部 0、PC = 2 (既定の値) は今の値と同じ、PC = 3 (保存した値) はない
+// PC = 1 (変えられるビット) はページ 0Eh だけ中身があり、ほかは全部 0。PC = 2 は既定の値、PC = 3 (保存した値) はない
 void Spc::modeSense(bool cd) {
     const bool ten = cdb_[0] == OP_MODE_SENSE10;
     const uint8_t pc = cdb_[2] >> 6, page = cdb_[2] & 0x3f;
@@ -799,9 +818,16 @@ void Spc::modeSense(bool cd) {
     }
     static const uint8_t kCdPages[][16] = {
         {0x01, 0x06, 0, 0, 0, 0, 0, 0},
-        {0x0d, 0x06, 0, 0x0d, 0, 60, 0, 75},                               // 1 分 = 60 秒、1 秒 = 75 フレーム
-        {0x0e, 0x0e, 0x04, 0, 0, 0, 0, 0, 0x01, 0xff, 0x02, 0xff, 0, 0, 0, 0}, // Immed、出力 0 / 1 はチャネル 0 / 1、音量は最大
+        {0x0d, 0x06, 0, 0x0d, 0, 60, 0, 75}, // 1 分 = 60 秒、1 秒 = 75 フレーム
+        {0x0e, 0x0e, 0x04, 0, 0, 0, 0, 0, 0x01, 0xff, 0x02, 0xff, 0, 0, 0, 0}, // 既定の値 (PC = 2)。今の値は下で差し替える
     };
+    uint8_t cdPages[3][16];
+    if (cd) {
+        memcpy(cdPages, kCdPages, sizeof cdPages);
+        // ページ 0Eh: PC = 0 は今の値、PC = 1 は変えられるビット、PC = 2 は既定の値
+        if (pc == 0) cd_->audioPage(cdPages[2]);
+        else if (pc == 1) cd_->audioPageChangeable(cdPages[2]);
+    }
     HardDiskImage* img = disk_[target_];
     uint8_t diskPages[2][24] = {};
     if (!cd) {
@@ -823,7 +849,7 @@ void Spc::modeSense(bool cd) {
         put16(g + 20, 3600); // 回転数 (rpm)
     }
     const int pages = cd ? 3 : 2;
-    auto pageAt = [&](int i) { return cd ? kCdPages[i] : diskPages[i]; };
+    auto pageAt = [&](int i) { return cd ? cdPages[i] : diskPages[i]; };
     bool found = page == 0x3f || page == 0x00;
     for (int i = 0; i < pages; i++) found = found || pageAt(i)[0] == page;
     if (!found) {
@@ -844,7 +870,8 @@ void Spc::modeSense(bool cd) {
         const uint8_t* p = pageAt(i);
         if (page != 0x3f && page != p[0]) continue;
         const uint32_t size = 2u + p[1];
-        memcpy(buf_ + n, p, pc == 1 ? 2 : size);
+        // PC = 1 (変えられるビット) は、ページ 0Eh だけ中身がある。ほかは全部 0
+        memcpy(buf_ + n, p, pc == 1 && p[0] != 0x0e ? 2 : size);
         n += size;
     }
     const uint8_t wp = !cd && img->writeProtected() ? 0x80 : 0x00;
@@ -1077,7 +1104,7 @@ void Spc::executeCd() {
     switch (op) {
     case OP_MODE_SENSE6:
     case OP_MODE_SENSE10: modeSense(true); return;
-    case OP_MODE_SELECT6: dataOut(SRC_BUF, cdb_[4]); return;        // MODE SELECT(6): パラメータは受け取るだけ
+    case OP_MODE_SELECT6: dataOut(SRC_BUF, cdb_[4]); return;        // MODE SELECT(6): ページ 0Eh は受け取り終えたら反映する
     case OP_MODE_SELECT10: dataOut(SRC_BUF, be16(cdb_ + 7)); return; // MODE SELECT(10)
     case OP_SEND_DIAGNOSTIC: good(); return;                           // SEND DIAGNOSTIC
     case OP_PREVENT_ALLOW: // Prevent (bit0) で取り出しを禁止する

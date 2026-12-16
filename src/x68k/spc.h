@@ -195,6 +195,7 @@ private:
     void requestSense();
     void inquiry();
     void modeSense(bool cd);
+    void modeSelectDone(); // MODE SELECT のパラメータを受け取り終えた (CD-ROM 装置のページ 0Eh だけ反映する)
     void readWrite(bool write, uint32_t lba, uint32_t count);
     void cdRead(uint32_t lba, uint32_t count);
     void cdReadToc();
