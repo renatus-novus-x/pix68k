@@ -864,6 +864,31 @@ void testVolume() {
     CHECK_EQ(modeSelect6(0x04, 1, 255, 2, 255), 0);
 }
 
+// STOP PLAY/SCAN (コマンド 4Eh)
+void testStopPlayScan() {
+    printf("stop play scan\n");
+    Fixture f;
+    CdDrive& cd = f.cd();
+    int16_t out[2 * 588];
+    // 再生していないときの STOP はエラーではない
+    CHECK_EQ(f.run({0x4e, 0, 0, 0, 0, 0, 0, 0, 0, 0}), 0);
+    // 再生中に STOP: 止まり、状態は 15h (再生していない)。PAUSE / RESUME はエラーになる
+    CHECK_EQ(f.run({0x45, 0, 0, 0, 0, 60, 0, 0, 60, 0}), 0);
+    CHECK_EQ(cd.produce(40000, out, 441), 441);
+    CHECK_EQ(f.run({0x4e, 0, 0, 0, 0, 0, 0, 0, 0, 0}), 0);
+    CHECK_EQ(cd.playing(), false);
+    CHECK_EQ(f.status(), CdDrive::AUDIO_NONE);
+    CHECK_EQ(cd.produce(40000, out, 441), 0);
+    CHECK_EQ(f.run({0x4b, 0, 0, 0, 0, 0, 0, 0, 0x01, 0}), 2);
+    CHECK_EQ(f.sense(), 0x052c00);
+    // 一時停止中の STOP も止まる
+    CHECK_EQ(f.run({0x45, 0, 0, 0, 0, 60, 0, 0, 60, 0}), 0);
+    CHECK_EQ(f.run({0x4b, 0, 0, 0, 0, 0, 0, 0, 0x00, 0}), 0);
+    CHECK_EQ(f.status(), CdDrive::AUDIO_PAUSED);
+    CHECK_EQ(f.run({0x4e, 0, 0, 0, 0, 0, 0, 0, 0, 0}), 0);
+    CHECK_EQ(f.status(), CdDrive::AUDIO_NONE);
+}
+
 // 再生がデータトラックに入ったら止まり、次のコマンドに遅れて知らせるエラーを返す
 void testPlayIntoData() {
     printf("play runs into a data track\n");
@@ -1992,6 +2017,7 @@ int main() {
     testMediumChange();
     testPlay();
     testVolume();
+    testStopPlayScan();
     testPlayIntoData();
     testMixer();
     testMixerStep();

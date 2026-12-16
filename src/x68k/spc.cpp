@@ -96,6 +96,7 @@ enum : uint8_t {
     OP_PLAY_AUDIO_MSF = 0x47,
     OP_PLAY_TRACK_INDEX = 0x48,
     OP_PAUSE_RESUME = 0x4b,
+    OP_STOP_PLAY_SCAN = 0x4e,
     OP_MODE_SELECT10 = 0x55,
     OP_MODE_SENSE10 = 0x5a,
     OP_PLAY_AUDIO12 = 0xa5,
@@ -1107,6 +1108,10 @@ void Spc::executeCd() {
     case OP_MODE_SELECT6: dataOut(SRC_BUF, cdb_[4]); return;        // MODE SELECT(6): ページ 0Eh は受け取り終えたら反映する
     case OP_MODE_SELECT10: dataOut(SRC_BUF, be16(cdb_ + 7)); return; // MODE SELECT(10)
     case OP_SEND_DIAGNOSTIC: good(); return;                           // SEND DIAGNOSTIC
+    case OP_STOP_PLAY_SCAN: // STOP PLAY/SCAN (SCSI-2 の 14.2.7): 再生を止める。再生していなくてもエラーではない
+        cd_->stop();
+        good();
+        return;
     case OP_PREVENT_ALLOW: // Prevent (bit0) で取り出しを禁止する
         cd_->setPrevent((cdb_[4] & 1) != 0);
         good();
