@@ -84,7 +84,8 @@ PLAY AUDIO(10) / (12)、PLAY AUDIO MSF、PLAY AUDIO TRACK INDEX、PAUSE RESUME�
   2048 バイトだけを返す。WAV は 44.1kHz、16 ビット、ステレオの PCM だけ。BIN / WAV は CUE シートと同じディレクトリから探す。
   ホスト版は `FILE` が複数の CUE シート (ISO + トラックごとの WAV など) も読む。ベアメタル版は `FILE` が 1 つの CUE シートだけ
   (複数のファイルを 1 つのイメージとして読む仕組みがない。警告を出して無視する)
-- オーディオのトラックの再生: PLAY AUDIO で始め (始まりが FFFFFFFFh、PLAY AUDIO MSF では FF:FF:FF なら、今の位置から。SCSI-2 にはなく、あとの MMC の決まり)、PAUSE RESUME で一時停止と再開、STOP PLAY/SCAN、START STOP UNIT (Start = 0 か LoEj)、READ、SEEK、REZERO UNIT、VERIFY で止まる。
+- オーディオのトラックの再生: PLAY AUDIO で始め (始まりが FFFFFFFFh、PLAY AUDIO MSF では FF:FF:FF なら、今の位置から。SCSI-2 にはなく、あとの MMC の決まり)、PAUSE RESUME で一時停止と再開、STOP PLAY/SCAN、START STOP UNIT (LoEj でないときは Start の値によらず。CDDRV.SYS や SUSIE.x は
+  CD コントロールコールの Stop を Start = 1 で送り、回転開始コマンドの副作用で演奏が止まることを当てにしているため)、READ、SEEK、REZERO UNIT、VERIFY で止まる。
   再生は X68000 の時間で進む (1 秒に 75 ブロック)。44.1kHz のステレオを、OPM のサンプル (62.5kHz) ごとに線形補間し、
   さらに出力のサンプリング周波数に線形補間して、1/2 にして出力のフレームに足す。MIDI の音源と同じく、X68000 の出力のフィルタ
   (直流を切るフィルタと低域通過フィルタ) は通さない (実機の CD-ROM 装置のオーディオは装置の出力から出て、X68000 の音声の回路を
